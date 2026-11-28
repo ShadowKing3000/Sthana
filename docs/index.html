@@ -1,0 +1,574 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sthāna: Library Seat Occupancy · Project Report</title>
+<meta name="description" content="Project report: telling taken library seats from held ones with three detectors, a 30-minute rule and neighbour-aware graph reasoning.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;0,8..60,700;1,8..60,400&family=JetBrains+Mono:wght@400&display=swap">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+<link rel="stylesheet" href="assets/style.css">
+<script src="links.js"></script>
+<script defer src="assets/report.js"></script>
+</head>
+<body>
+
+<header class="topbar">
+  <a class="name" href="#top">Sthāna <small>project report</small></a>
+  <nav aria-label="Project links">
+    <a data-link="github">Code</a>
+    <a data-link="ppt">Slides</a>
+    <a data-link="video">Video</a>
+  </nav>
+  <button class="toc-toggle" type="button" aria-expanded="false" aria-controls="toc">Contents</button>
+</header>
+
+<div class="layout">
+<nav class="toc" id="toc" aria-label="Table of contents">
+  <p>Contents</p>
+  <ol>
+    <li><a href="#introduction">1. Introduction</a>
+      <ol>
+        <li><a href="#motivation">1.1 Motivation</a></li>
+        <li><a href="#applications">1.2 Applications</a></li>
+        <li><a href="#problem">1.3 Problem statement</a></li>
+        <li><a href="#contributions">1.4 Contributions</a></li>
+      </ol></li>
+    <li><a href="#literature">2. Literature review</a></li>
+    <li><a href="#methodology">3. Methodology</a>
+      <ol>
+        <li><a href="#overview">3.1 Overview</a></li>
+        <li><a href="#desks">3.2 Desk detection</a></li>
+        <li><a href="#people">3.3 People and desk assignment</a></li>
+        <li><a href="#belongings">3.4 Belongings and evidence</a></li>
+        <li><a href="#tracking">3.5 Seats across frames</a></li>
+        <li><a href="#temporal">3.6 The 30-minute rule</a></li>
+        <li><a href="#graph">3.7 Spatial graph reasoning</a></li>
+        <li><a href="#map">3.8 Library map and heatmaps</a></li>
+        <li><a href="#records">3.9 What gets recorded</a></li>
+      </ol></li>
+    <li><a href="#setup">4. Experimental setup</a>
+      <ol>
+        <li><a href="#datasets">4.1 Datasets</a></li>
+        <li><a href="#baselines">4.2 Baselines</a></li>
+        <li><a href="#metrics">4.3 Evaluation</a></li>
+        <li><a href="#platform">4.4 Implementation platform</a></li>
+      </ol></li>
+    <li><a href="#results">5. Results</a>
+      <ol>
+        <li><a href="#quantitative">5.1 Quantitative</a></li>
+        <li><a href="#qualitative">5.2 Qualitative</a></li>
+        <li><a href="#discussion">5.3 Discussion</a></li>
+        <li><a href="#failures">5.4 Failure cases</a></li>
+      </ol></li>
+    <li><a href="#conclusion">6. Conclusion</a></li>
+    <li><a href="#references">7. References</a></li>
+    <li><a href="#slides">8. Presentation</a></li>
+    <li><a href="#video">9. Video demonstration</a></li>
+    <li><a href="#reproduce">Appendix: reproduce</a></li>
+  </ol>
+</nav>
+
+<main id="top">
+
+<header class="hero">
+  <p class="course">EE5340 course project, 2026 · Indian Institute of Technology Guwahati</p>
+  <h1>Sthāna: telling taken library seats from held ones</h1>
+  <p class="sub">Seat occupancy from a single camera, using three object detectors, a 30-minute rule for belongings, and reasoning over neighbouring seats.</p>
+  <figure>
+    <img src="assets/img/hall_frame.jpg" width="1145" height="865" alt="Reading hall photo with detected desks outlined. Two desks on the left hold books and have empty chairs; further along, students are studying at their desks.">
+    <figcaption><b>Figure 1.</b> Our reading hall on 26 September 2026 at 8:42 AM (phone photo, first test run of the system). The two desks on the left are covered in books with nobody at them; further along, students are working. Telling these apart is the problem this project addresses. In this first run the book-covered desks were wrongly labelled “Available”; section 5.4 explains why.</figcaption>
+  </figure>
+  <dl class="doc-meta">
+    <dt>Team</dt><dd>Team Geeks: Divy Shah (264152005), Rachit Malara (264152011), Gulnaaz Khan (264152019)</dd>
+    <dt>Course</dt><dd>EE5340, IIT Guwahati. Instructor: Prithwijit Guha</dd>
+    <dt>Origin</dt><dd>Built for the Granica × IIT Guwahati “Bring the Physical World to AI” hackathon</dd>
+  </dl>
+  <ul class="links">
+    <li><a data-link="github">Code on GitHub</a></li>
+    <li><a data-link="ppt">Presentation slides</a></li>
+    <li><a data-link="video">Video demonstration</a></li>
+    <li><a data-link="drive">Project files (Drive)</a></li>
+  </ul>
+</header>
+
+<!-- =================================================================== -->
+<section>
+<h2 id="introduction"><span class="n">1</span>Introduction<a class="anchor" href="#introduction" aria-label="Link to this section">#</a></h2>
+
+<h3 id="motivation"><span class="n">1.1</span>Motivation</h3>
+<p class="lead">Walk into the reading hall at a busy hour and some of the “taken” desks have nobody at them, only a bag or a stack of books. You cannot tell whether the owner stepped out for five minutes or left for the day.</p>
+<p>Two groups pay for this. Students walk row after row looking for a seat, and either give up or sit at a desk that may still be someone else's. Library staff have no record of how the hall is used: which areas fill first, at what hours, and how many desks are blocked by belongings rather than people. Without that record they cannot plan seating, set a fair policy for unattended belongings, or show that the policy works.</p>
+<p>A camera already sees all of this. The question is whether a vision system can turn what it sees into a decision a person can act on: <em>this desk is free</em>, <em>this one is taken</em>, or <em>this one has been held by belongings long enough that you may move them aside and sit</em>.</p>
+
+<h3 id="applications"><span class="n">1.2</span>Applications</h3>
+<ul>
+  <li><strong>Seat finding.</strong> A live map of the hall shows students where the free desks are before they walk in.</li>
+  <li><strong>A fair belongings policy.</strong> The system makes the rule “belongings may hold a seat for 30 minutes” visible and consistent, instead of leaving it to arguments between students.</li>
+  <li><strong>Space planning.</strong> Staff get occupancy by zone and by hour, which supports decisions on opening hours, extra seating and layout.</li>
+  <li><strong>Other shared spaces.</strong> The same pipeline applies to study rooms, computer labs and canteens: anywhere desks are claimed with objects.</li>
+</ul>
+
+<h3 id="problem"><span class="n">1.3</span>Problem statement</h3>
+<p>A fixed camera (or a phone held at fixed vantage points) produces frames \(I_t\). For every desk \(d\) visible in the hall and every time \(t\), we want a seat state</p>
+<div class="eq">$$S_d(t)\in\{\text{Available},\ \text{Occupied},\ \text{Held},\ \text{Reclaimable}\}$$<span class="tag"></span></div>
+<p>where <span class="state-taken">Occupied</span> means a person is at the desk, <span class="state-held">Held</span> means only belongings are there and the owner has been away for less than \(\tau = 30\) minutes, <span class="state-free">Reclaimable</span> means belongings have been unattended for at least \(\tau\), and <span class="state-free">Available</span> means the desk is clear.</p>
+<p>The question we asked: <strong>from a camera frame, which desks are really free right now, and which are only holding someone's books?</strong> We split it into a perception task that is answered per frame (is there a person, belongings, or nothing at desk \(d\)?) and an interpretation task that is answered over time (how long have the belongings been unattended?). Following our annotation plan, the camera's observation and its meaning are kept separate: “annotate what the camera observes; let the temporal engine determine what that observation means.”</p>
+
+<h3 id="contributions"><span class="n">1.4</span>Contributions</h3>
+<ol>
+  <li><strong>A three-model perception pipeline.</strong> A desk detector we trained, a COCO-pretrained person detector, and an eight-class belongings detector that runs on desk crops, combined by an overlap rule into a per-desk observation with a confidence score (sections 3.2–3.4).</li>
+  <li><strong>A temporal state engine.</strong> Desks are tracked across frames and a 30-minute rule turns “belongings only” into Held, then Reclaimable. A shiftable clock lets the rule be demonstrated in seconds and lets video timestamps drive it (sections 3.5–3.6).</li>
+  <li><strong>Spatial reasoning over a seat graph.</strong> Each desk is a node joined to its neighbours. Confidence-gated message passing refines uncertain or temporarily hidden desks without overriding confident detections, and ranks free desks by how quiet their neighbourhood is (section 3.7).</li>
+  <li><strong>A recorded, inspectable dataset.</strong> Every analysis is saved as images (frame, desk crops, detections) and as rows in three CSV files with a fixed schema; a batch script runs all three models over a whole folder (sections 3.9, Appendix).</li>
+  <li><strong>A working application.</strong> A web app with a live monitor, a library map with heatmaps and a time-lapse, run history and a records viewer, deployable as a Docker container.</li>
+</ol>
+</section>
+
+<!-- =================================================================== -->
+<section>
+<h2 id="literature"><span class="n">2</span>Brief literature review<a class="anchor" href="#literature" aria-label="Link to this section">#</a></h2>
+
+<h4>Object detection</h4>
+<p>Two-stage detectors such as Faster R-CNN [4] first propose regions and then classify them. Single-stage detectors, beginning with YOLO [1], predict boxes and classes in one pass and trade a little accuracy for much higher speed. We use the Ultralytics YOLOv8 implementation [2] for all three models: its pretrained COCO weights [3] already include a <em>person</em> class, and the same toolkit trains our desk and belongings detectors, which keeps inference on a laptop CPU practical.</p>
+
+<h4>Occupancy of spaces</h4>
+<p>The closest well-studied problem is parking-space occupancy. PKLot [7] provides labelled parking-space patches under varied weather; Amato et al. [6] classify each space with a small CNN running on smart cameras (CNRPark); Martynova et al. [8] benchmark classifiers, transformers and detection-based pipelines across datasets and find per-space classifiers strong. In buildings, occupancy is often sensed with PIR, CO₂ or cameras for energy control [13]. In all of these, a space is binary: occupied or empty. None needs to reason about an object standing in for a person.</p>
+
+<h4>Library seats</h4>
+<p>Yang et al. [5] propose a serial dual-channel system for libraries: a Faster R-CNN looks for a person in each seat's region and, if none is found, an AlexNet classifier checks the seat for objects such as books, flagging the seat as “suspected occupied”. This is the closest prior work to ours and we adopt the same two-step idea of people first, then belongings. Open-source projects also map seat availability from existing surveillance cameras [14].</p>
+
+<h4>Tracking and graph reasoning</h4>
+<p>SORT [9] associates detections across frames by IoU; with a fixed camera and static desks the same association is enough to keep desk identities. Graph convolutional networks [10], the message-passing framework [11] and label propagation [12] all refine a node's estimate using its neighbours. We borrow that idea for seats, where occupancy tends to cluster (busy areas stay busy), and gate it by detector confidence so that context only matters when the detector is unsure.</p>
+
+<div class="table-wrap">
+<table class="compact">
+  <caption><b>Table 1.</b> How this project relates to prior approaches. “Not described” means the paper does not report it.</caption>
+  <thead><tr><th>Approach</th><th>Unit</th><th>People</th><th>Belongings</th><th>Held vs taken</th><th>Time rule</th><th>Neighbour context</th><th>Recorded data</th></tr></thead>
+  <tbody>
+    <tr><td>PKLot / CNRPark [6, 7]</td><td>parking space</td><td colspan="2">vehicle present or not</td><td class="no">no</td><td class="no">no</td><td class="no">no</td><td>public dataset</td></tr>
+    <tr><td>Yang et al. [5]</td><td>library seat</td><td class="yes">yes</td><td class="yes">yes</td><td class="yes">“suspected”</td><td class="no">not described</td><td class="no">not described</td><td class="no">not described</td></tr>
+    <tr class="ours"><td>Sthāna (ours)</td><td>library desk</td><td class="yes">yes</td><td class="yes">yes</td><td class="yes">yes</td><td class="yes">30 min</td><td class="yes">seat graph</td><td class="yes">CSV + images</td></tr>
+  </tbody>
+</table>
+</div>
+<p>The gap we address is the one between detecting belongings and acting on them: how long belongings may hold a seat, what a student should do when that time is up, and how the hall's use can be recorded so that staff can see it.</p>
+</section>
+
+<!-- =================================================================== -->
+<section>
+<h2 id="methodology"><span class="n">3</span>Methodology<a class="anchor" href="#methodology" aria-label="Link to this section">#</a></h2>
+
+<h3 id="overview"><span class="n">3.1</span>Overview</h3>
+<p>Each frame passes through three detectors, a rule that combines them into a per-desk observation, and a stateful layer that tracks desks over time, applies the 30-minute rule and refines desks using their neighbours. Everything is recorded and shown in the web app (Figure 2).</p>
+
+<figure class="diagram wide">
+<svg viewBox="0 0 780 420" role="img" aria-labelledby="arch-t arch-d">
+  <title id="arch-t">Sthāna pipeline</title>
+  <desc id="arch-d">A frame goes to the desk detector and the person detector. Desks are cropped and passed to the object detector; people are assigned to desks by overlap. Both give a per-desk observation with confidence, which goes to the seat tracker, the 30-minute state engine and the spatial graph, and finally to storage and the web app.</desc>
+  <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6b7280"/></marker></defs>
+  <!-- row 1 -->
+  <rect class="box" x="10" y="95" width="150" height="62" rx="6"/>
+  <text x="85" y="121" text-anchor="middle" font-weight="700" font-size="14">Frame</text>
+  <text x="85" y="140" text-anchor="middle" class="small">camera, phone or video</text>
+
+  <rect class="box model" x="205" y="30" width="165" height="62" rx="6"/>
+  <text x="287" y="56" text-anchor="middle" font-weight="700" font-size="14">Desk detector</text>
+  <text x="287" y="75" text-anchor="middle" class="small">YOLO, trained by us</text>
+
+  <rect class="box model" x="205" y="165" width="165" height="62" rx="6"/>
+  <text x="287" y="191" text-anchor="middle" font-weight="700" font-size="14">Person detector</text>
+  <text x="287" y="210" text-anchor="middle" class="small">YOLOv8n, COCO</text>
+
+  <rect class="box" x="415" y="30" width="150" height="62" rx="6"/>
+  <text x="490" y="56" text-anchor="middle" font-weight="700" font-size="14">Crop each desk</text>
+  <text x="490" y="75" text-anchor="middle" class="small">skipped if a person is there</text>
+
+  <rect class="box" x="415" y="165" width="150" height="62" rx="6"/>
+  <text x="490" y="191" text-anchor="middle" font-weight="700" font-size="14">Assign to desk</text>
+  <text x="490" y="210" text-anchor="middle" class="small">overlap rule, eq. (1)–(2)</text>
+
+  <rect class="box model" x="610" y="30" width="160" height="62" rx="6"/>
+  <text x="690" y="56" text-anchor="middle" font-weight="700" font-size="14">Object detector</text>
+  <text x="690" y="75" text-anchor="middle" class="small">8 classes on the crop</text>
+
+  <rect class="box" x="610" y="165" width="160" height="62" rx="6"/>
+  <text x="690" y="191" text-anchor="middle" font-weight="700" font-size="14">Observation</text>
+  <text x="690" y="210" text-anchor="middle" class="small">P / B / E + confidence c</text>
+
+  <!-- row 2 (right to left) -->
+  <rect class="box" x="610" y="300" width="160" height="62" rx="6"/>
+  <text x="690" y="326" text-anchor="middle" font-weight="700" font-size="14">Seat tracker</text>
+  <text x="690" y="345" text-anchor="middle" class="small">IoU ≥ 0.3, stable IDs</text>
+
+  <rect class="box" x="415" y="300" width="150" height="62" rx="6"/>
+  <text x="490" y="326" text-anchor="middle" font-weight="700" font-size="14">30-minute rule</text>
+  <text x="490" y="345" text-anchor="middle" class="small">state engine, eq. (6)</text>
+
+  <rect class="box" x="205" y="300" width="165" height="62" rx="6"/>
+  <text x="287" y="326" text-anchor="middle" font-weight="700" font-size="14">Seat graph</text>
+  <text x="287" y="345" text-anchor="middle" class="small">message passing, eq. (9)</text>
+
+  <rect class="box out" x="10" y="262" width="150" height="56" rx="6"/>
+  <text x="85" y="286" text-anchor="middle" font-weight="700" font-size="14">Records</text>
+  <text x="85" y="304" text-anchor="middle" class="small">3 CSVs + images</text>
+  <rect class="box out" x="10" y="340" width="150" height="56" rx="6"/>
+  <text x="85" y="364" text-anchor="middle" font-weight="700" font-size="14">Web app</text>
+  <text x="85" y="382" text-anchor="middle" class="small">Live, Map, History</text>
+
+  <!-- wires -->
+  <path class="wire" d="M160 115 C 180 115, 180 61, 203 61" marker-end="url(#ah)"/>
+  <path class="wire" d="M160 137 C 180 137, 180 196, 203 196" marker-end="url(#ah)"/>
+  <path class="wire" d="M370 61 H413" marker-end="url(#ah)"/>
+  <path class="wire" d="M370 196 H413" marker-end="url(#ah)"/>
+  <path class="wire" d="M340 92 C 360 140, 395 160, 413 180" marker-end="url(#ah)"/>
+  <path class="wire" d="M565 61 H608" marker-end="url(#ah)"/>
+  <path class="wire" d="M565 196 H608" marker-end="url(#ah)"/>
+  <path class="wire" d="M690 92 V163" marker-end="url(#ah)"/>
+  <path class="wire" d="M690 227 V298" marker-end="url(#ah)"/>
+  <path class="wire" d="M610 331 H567" marker-end="url(#ah)"/>
+  <path class="wire" d="M415 331 H372" marker-end="url(#ah)"/>
+  <path class="wire" d="M205 320 C 185 320, 180 290, 162 290" marker-end="url(#ah)"/>
+  <path class="wire" d="M205 342 C 185 342, 180 368, 162 368" marker-end="url(#ah)"/>
+</svg>
+<figcaption><b>Figure 2.</b> The pipeline for one frame. Shaded boxes are learned models; the rest are rules and state. The desk-to-assignment wire passes desk boxes to the overlap rule.</figcaption>
+</figure>
+
+<div class="crops">
+  <figure><img src="assets/img/crop_desk.jpg" width="430" height="222" alt="A desk outlined by the desk detector, with books on it"><figcaption>(a) a desk found by the desk detector</figcaption></figure>
+  <figure><img src="assets/img/crop_person.jpg" width="172" height="274" alt="A student at a desk, labelled D84 Occupied"><figcaption>(b) a person matched to desk D84</figcaption></figure>
+  <figure><img src="assets/img/crop_books.jpg" width="234" height="108" alt="Books on a desk with object detection boxes"><figcaption>(c) belongings found on a desk crop</figcaption></figure>
+</div>
+<p class="muted" style="font-size:.93rem;margin-top:.5rem"><b style="color:var(--ink)">Figure 3.</b> Crops from Figure 1 showing what each model contributes.</p>
+
+<h3 id="desks"><span class="n">3.2</span>Desk detection</h3>
+<p>A YOLO detector trained on our desk images returns boxes \(B_d=(x_1,y_1,x_2,y_2)\) with confidence \(q_d\) for every desk in the frame. Detections below \(q_d=0.25\) are discarded and boxes are clipped to the image. The desk box defines both where a person must be to count as seated and which region the belongings detector sees.</p>
+
+<h3 id="people"><span class="n">3.3</span>People and desk assignment</h3>
+<p>The COCO-pretrained YOLOv8n model [2, 3] detects people in the full frame (class <em>person</em> only, confidence \(\ge 0.25\)). A seated person's box is tall and usually extends beyond the desk top, so plain IoU between a person and a desk is small even for a clear match. We instead grow each desk box by \(\rho=15\%\) on every side and normalise the overlap by the smaller of the two areas:</p>
+<div class="eq">$$s(p,d)=\frac{\lvert B_p\cap \tilde{B}_d\rvert}{\min\!\left(\lvert B_p\rvert,\ \lvert \tilde{B}_d\rvert\right)},\qquad \tilde{B}_d=\operatorname{pad}(B_d,\rho)$$<span class="tag">(1)</span></div>
+<p>Each person is assigned to at most one desk, the one it overlaps most, and only if that overlap is large enough:</p>
+<div class="eq">$$d^{*}(p)=\arg\max_{d}\ s(p,d),\qquad p\to d^{*}\ \text{ only if } s(p,d^{*})\ge\theta,\ \ \theta=0.30$$<span class="tag">(2)</span></div>
+<p>Assigning each person to a single desk stops one person from marking two neighbouring desks as occupied, which happens with closely packed rows.</p>
+
+<h3 id="belongings"><span class="n">3.4</span>Belongings and evidence confidence</h3>
+<p>For each desk without an assigned person, the desk crop is passed to our object detector, which recognises eight classes \(\mathcal{C}=\{\)bag, book, bottle, chair, charger, phone, human, laptop\(\}\). Chairs are ignored because every desk has one, and <em>human</em> counts as a person. The belongings set is \(\mathcal{B}=\mathcal{C}\setminus\{\text{chair},\text{human}\}\). With \(\mathcal{O}_d\) the objects found on desk \(d\) at confidence \(\ge 0.5\), the observation is</p>
+<div class="eq">$$o_d=\begin{cases}\mathrm{P} & \text{a person is assigned to } d \text{, or human} \in \mathcal{O}_d\\ \mathrm{B} & \text{otherwise, if } \mathcal{O}_d\cap\mathcal{B}\neq\varnothing\\ \mathrm{E} & \text{otherwise}\end{cases}$$<span class="tag">(3)</span></div>
+<p>Each observation also carries a confidence \(c_d\in[0,1]\) that the spatial model uses later. It comes from the detector scores; for an empty desk it drops when the object detector sees something faint, with confidence \(f_d\) between 0.25 and 0.5:</p>
+<div class="eq">$$c_d=\kappa_d\,(0.6+0.4\,q_d),\qquad \kappa_d=\begin{cases}\max_{p\to d}\ q_p\cdot\min\!\left(1,\ s(p,d)/0.6\right) & o_d=\mathrm{P}\\ \max_{k\in\mathcal{O}_d\cap\mathcal{B}}\ q_k & o_d=\mathrm{B}\\ 0.9\,\left(1-f_d/0.5\right) & o_d=\mathrm{E}\end{cases}$$<span class="tag">(4)</span></div>
+<p>Faint detections never change the observation itself; they only mark it as less certain.</p>
+
+<h3 id="tracking"><span class="n">3.5</span>Seats across frames</h3>
+<p>The camera is fixed and desks do not move, so desk identity is kept by matching each new detection to the existing seat it overlaps most (greedy, highest confidence first):</p>
+<div class="eq">$$\mathrm{IoU}(B_a,B_b)=\frac{\lvert B_a\cap B_b\rvert}{\lvert B_a\cup B_b\rvert},\qquad \text{same seat if }\ \mathrm{IoU}\ge 0.3$$<span class="tag">(5)</span></div>
+<p>Unmatched detections become new seats (D01, D02, …). A seat that is not detected in a frame, for example because someone walks in front of it, is not deleted: it stays on the map as <em>inferred</em> for up to five frames, with its state estimated by the seat graph (section 3.7).</p>
+
+<h3 id="temporal"><span class="n">3.6</span>The 30-minute rule</h3>
+<p>Let \(t_0\) be the first time desk \(d\) was observed with belongings only. The displayed state is</p>
+<div class="eq">$$S_d(t)=\begin{cases}\text{Occupied} & o_d(t)=\mathrm{P}\\ \text{Held} & o_d(t)=\mathrm{B}\ \text{ and }\ t-t_0<\tau\\ \text{Reclaimable} & o_d(t)=\mathrm{B}\ \text{ and }\ t-t_0\ge\tau\\ \text{Available} & o_d(t)=\mathrm{E}\end{cases}\qquad \tau=30\ \text{min}$$<span class="tag">(6)</span></div>
+<p>The timer starts the first time belongings are seen and is cleared as soon as a person is seen at that desk again. An “empty” observation can be required for \(K\) consecutive frames before the timer is cleared, so that one frame in which the bag is missed does not reset it (\(K=1\) for photos, 2 recommended for video). Because the state is recomputed from the clock on every read, a Held desk turns green on screen at the 30-minute mark without waiting for a new frame.</p>
+
+<figure class="diagram">
+<svg viewBox="0 0 720 250" role="img" aria-labelledby="sm-t sm-d">
+  <title id="sm-t">Seat states</title>
+  <desc id="sm-d">Available, Occupied, Held and Reclaimable, with transitions: a person arriving makes a desk Occupied; belongings without a person make it Held; after 30 minutes Held becomes Reclaimable; a clear desk becomes Available.</desc>
+  <defs><marker id="ah2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6b7280"/></marker></defs>
+  <rect x="20" y="95" width="140" height="56" rx="28" fill="#eef6f0" stroke="#1a7f37" stroke-width="1.6"/>
+  <text x="90" y="128" text-anchor="middle" font-weight="700" font-size="15" fill="#1a7f37">Available</text>
+  <rect x="290" y="20" width="140" height="56" rx="28" fill="#fbecee" stroke="#c4122f" stroke-width="1.6"/>
+  <text x="360" y="53" text-anchor="middle" font-weight="700" font-size="15" fill="#c4122f">Occupied</text>
+  <rect x="290" y="170" width="140" height="56" rx="28" fill="#fdf1e4" stroke="#a35200" stroke-width="1.6"/>
+  <text x="360" y="203" text-anchor="middle" font-weight="700" font-size="15" fill="#a35200">Held</text>
+  <rect x="560" y="170" width="140" height="56" rx="28" fill="#eef6f0" stroke="#1a7f37" stroke-width="1.6" stroke-dasharray="6 4"/>
+  <text x="630" y="203" text-anchor="middle" font-weight="700" font-size="15" fill="#1a7f37">Reclaimable</text>
+
+  <path class="wire" d="M150 104 C 200 70, 240 52, 288 50" marker-end="url(#ah2)"/>
+  <text x="200" y="62" class="small" text-anchor="middle">person</text>
+  <path class="wire" d="M150 142 C 200 180, 240 198, 288 198" marker-end="url(#ah2)"/>
+  <text x="196" y="196" class="small" text-anchor="middle">belongings</text>
+  <path class="wire" d="M430 198 H558" marker-end="url(#ah2)"/>
+  <text x="494" y="190" class="small" text-anchor="middle">after 30 min</text>
+  <path class="wire" d="M372 168 V78" marker-end="url(#ah2)"/>
+  <text x="380" y="128" class="small">owner returns</text>
+  <path class="wire" d="M600 168 C 590 90, 520 52, 432 48" marker-end="url(#ah2)"/>
+  <text x="560" y="84" class="small">someone sits</text>
+  <path class="wire" d="M290 64 C 230 92, 200 110, 162 116" marker-end="url(#ah2)"/>
+  <text x="236" y="112" class="small" text-anchor="middle">desk clear</text>
+</svg>
+<figcaption><b>Figure 4.</b> Seat states and the transitions between them. Any state goes to Occupied when a person is seen and to Available when the desk is clear; the only timed transition is Held → Reclaimable.</figcaption>
+</figure>
+
+<p>Time comes from a clock \(t=t_{\text{wall}}+\Delta\) whose offset \(\Delta\) can be moved. This serves two purposes: in a demo the timer of a seat can be set to 29 minutes and the transition watched live; and when a recorded video is analysed faster than real time, \(\Delta\) is advanced by the video's own time between sampled frames, so the rule follows the recording rather than the wall clock.</p>
+
+<h3 id="graph"><span class="n">3.7</span>Spatial graph reasoning</h3>
+<p>Desks are not independent. Busy parts of a hall stay busy, and a desk whose detection is weak, or which is briefly hidden, is better estimated with its neighbours in view. We build a graph with one node per tracked desk.</p>
+<p><strong>Edges.</strong> Distances are measured in desk sizes, so that far desks, which look small because of perspective, are compared fairly. With centre \(\mathbf{x}_i\) and size \(\ell_i=\sqrt{w_ih_i}\),</p>
+<div class="eq">$$\delta_{ij}=\frac{\lVert\mathbf{x}_i-\mathbf{x}_j\rVert_2}{\tfrac12(\ell_i+\ell_j)},\qquad A_{ij}=\exp\!\left(-\left(\delta_{ij}/\sigma\right)^2\right)\ \text{ for } j\in\mathcal{N}_k(i),\ \delta_{ij}\le r$$<span class="tag">(7)</span></div>
+<p>with \(k=4\) nearest neighbours, radius \(r=2.6\) desk sizes and \(\sigma=1.6\); \(A\) is made symmetric and row-normalised, \(\hat{A}=D^{-1}A\).</p>
+<p><strong>Node features.</strong> Each node holds a distribution \(\mathbf{h}_i\) over (occupied, held, free). The input mixes the detector's observation, as a one-hot vector \(\mathbf{e}_{o_i}\), with the desk's own estimate from the previous frame, weighted by the confidence \(c_i\) of equation (4); a hidden desk has \(c_i=0\):</p>
+<div class="eq">$$\mathbf{h}_i^{(0)}=c_i\,\mathbf{e}_{o_i}+(1-c_i)\left(\lambda\,\mathbf{h}_i^{\text{prev}}+(1-\lambda)\,\mathbf{e}_{o_i}\right),\qquad \lambda=0.6$$<span class="tag">(8)</span></div>
+<p><strong>Message passing.</strong> Two rounds of a graph-convolution-style update [10, 11], gated by \((1-c)\):</p>
+<div class="eq">$$H^{(l+1)}=\operatorname{softmax}\!\Big(\log H^{(l)}+\beta\,(\mathbf{1}-\mathbf{c})\odot\big(\hat{A}\,H^{(l)}\,W\big)\Big),\qquad l=0,1,\quad \beta=1.4$$<span class="tag">(9)</span></div>
+<div class="eq">$$W=\begin{pmatrix}0.8&0.3&-0.5\\0.3&0.6&-0.3\\-0.5&-0.3&0.8\end{pmatrix}\quad\text{(rows: neighbour occupied, held, free; columns: effect on my logits)}$$<span class="tag">(10)</span></div>
+<p>The gate is the key design choice. A desk with a confident detection (\(c_i\approx1\)) barely moves; a desk with a weak detection or none at all leans on its neighbours and its history. The model therefore never overrides a clear detection and never changes the 30-minute timer. It adds three things: hidden desks stay on the map as <em>inferred</em>, weak detections are flagged <em>uncertain</em> (or <em>disagree</em> when the refined estimate points the other way with probability \(\ge0.55\)), and free desks are ranked by how busy their neighbourhood is:</p>
+<div class="eq">$$n_i=\frac{\sum_j A_{ij}\left(h_{j,\text{occ}}+0.5\,h_{j,\text{held}}\right)}{\sum_j A_{ij}},\qquad \text{best seat}=\arg\min_{i\in\mathcal{F}}\ \Big(n_i+0.15\cdot\mathbf{1}\big[S_i=\text{Reclaimable}\big]\Big)$$<span class="tag">(11)</span></div>
+<p>where \(\mathcal{F}\) is the set of Available and Reclaimable desks. <strong>Limitation:</strong> \(W\), \(\beta\), \(\sigma\) and \(\lambda\) are set by hand; we have no labelled seat sequences yet to train them. The same forward pass can be trained with a cross-entropy loss once such labels exist (section 6).</p>
+
+<figure>
+  <img src="assets/img/ui_graph.jpg" width="1400" height="875" alt="The Map page in Graph view: seats drawn as round nodes joined by lines to their neighbours, coloured by the model's estimate, with a details panel for the selected seat">
+  <figcaption><b>Figure 5.</b> The seat graph in the app's Graph view: nodes are desks, lines are edges of equation (7), colour is the refined estimate. The side panel shows a seat's detector confidence, the model's probabilities and its neighbours. <em>Shown with test data.</em></figcaption>
+</figure>
+
+<h3 id="map"><span class="n">3.8</span>Library map and heatmaps</h3>
+<p>The live map arranges desks as the camera sees them. Desks are sorted top to bottom and a new row starts when a desk's centre is further than half a typical desk height from the current row's mean:</p>
+<div class="eq">$$\text{new row if }\ \lvert y_i-\bar{y}_{\text{row}}\rvert>\tfrac12\,\operatorname{median}_d(h_d)$$<span class="tag">(12)</span></div>
+<p>and desks within a row are ordered left to right. Zones are rectangles in normalised image coordinates (by default three vertical strips). For the heat view each desk gets a value of 1, 0.7, 0.3 or 0 for Occupied, Held, Reclaimable and Available. For the time-lapse, observations are grouped into 15, 30 or 60-minute buckets \(k\) and the occupancy of desk \(d\) is the share of its observations that were not available:</p>
+<div class="eq">$$O_{d,k}=\frac{N^{\text{occ}}_{d,k}+N^{\text{held}}_{d,k}}{N_{d,k}}$$<span class="tag">(13)</span></div>
+<p>Zone and whole-hall occupancy use the same ratio over all desks in the zone or hall. The heatmaps use a single blue scale so that green, orange and red keep their meaning as seat states.</p>
+
+<div class="fig-row">
+  <figure><img src="assets/img/ui_map.jpg" width="1400" height="1069" alt="Map page: a grid of seats coloured green, orange and red, with a best-seat recommendation"><figcaption><b>Figure 6.</b> Live map with the best-seat recommendation. <em>Test data.</em></figcaption></figure>
+  <figure><img src="assets/img/ui_timelapse.jpg" width="1400" height="1701" alt="Time-lapse: seat occupancy at 17:30, an occupancy line through the day, and zone-by-hour heatmaps"><figcaption><b>Figure 7.</b> Time-lapse of equation (13). <em>Simulated day, labelled as such in the app.</em></figcaption></figure>
+</div>
+
+<h3 id="records"><span class="n">3.9</span>What gets recorded</h3>
+<p>Every analysis is a <em>run</em>. Its folder holds the original frame, the annotated frame, a thumbnail, and for every desk its crop and the crop with detections drawn, plus a <code>meta.json</code>. Three CSV files grow with every run (Table 2). Rows produced by the simulator are tagged <code>SIMULATED demo day</code>, so observed, inferred and simulated data stay distinguishable.</p>
+<div class="table-wrap">
+<table>
+  <caption><b>Table 2.</b> Recorded tables (<code>outputs/</code>).</caption>
+  <thead><tr><th>File</th><th>One row per</th><th>Main columns</th></tr></thead>
+  <tbody>
+    <tr><td><code>desk_observations.csv</code></td><td>desk per analysis</td><td>run_id, timestamp, seat_time, source, desk_id, zone, row, col, state, observation, objects, desk_conf, evidence, gnn_occupied, gnn_held, gnn_free, gnn_flag, box, timer, crop path</td></tr>
+    <tr><td><code>runs.csv</code></td><td>analysis</td><td>run_id, timestamp, seat_time, source, kind, desks, available, reclaimable, partial, occupied, persons, inference_ms, has_images</td></tr>
+    <tr><td><code>events.csv</code></td><td>state change</td><td>timestamp, seat_clock, desk_id, state, text</td></tr>
+  </tbody>
+</table>
+</div>
+</section>
+
+<!-- =================================================================== -->
+<section>
+<h2 id="setup"><span class="n">4</span>Experimental setup<a class="anchor" href="#setup" aria-label="Link to this section">#</a></h2>
+
+<h3 id="datasets"><span class="n">4.1</span>Datasets</h3>
+<div class="table-wrap">
+<table>
+  <caption><b>Table 3.</b> Models and the data they were trained on.</caption>
+  <thead><tr><th>Model</th><th>Architecture</th><th>Training data</th><th>Classes</th></tr></thead>
+  <tbody>
+    <tr><td>Desk detector</td><td>Ultralytics YOLO</td><td>Our manually labelled reading-hall photos (desk boxes)</td><td>desk</td></tr>
+    <tr><td>Belongings detector</td><td>Ultralytics YOLO</td><td>Our manually labelled reading-hall photos (object boxes)</td><td>bag, book, bottle, chair, charger, phone, human, laptop</td></tr>
+    <tr><td>Person detector</td><td>YOLOv8n [2]</td><td>COCO [3], pretrained, not fine-tuned</td><td>person</td></tr>
+  </tbody>
+</table>
+</div>
+<p><strong>Our data.</strong> We collected 500 phone photos of our library's reading hall (1600 × 1200 pixels; Figure 1 is one of them, taken on 26 September 2026 at 8:42 AM). Of these, 100 were processed manually: more than 400 desks were labelled with boxes, and every object in those images was labelled. These labels are the data for the desk and belongings detectors. Capture times are read from each photo's EXIF data or file name.</p>
+<div class="table-wrap">
+<table>
+  <caption><b>Table 4.</b> Data collected.</caption>
+  <tbody>
+    <tr><th>Photos of the reading hall</th><td class="num">500</td></tr>
+    <tr><th>Photos processed manually</th><td class="num">100</td></tr>
+    <tr><th>Desks labelled</th><td class="num">400+</td></tr>
+    <tr><th>Objects labelled</th><td>every object in the processed photos</td></tr>
+    <tr><th>Image size</th><td class="num">1600 × 1200</td></tr>
+    <tr><th>Example photo (Figure 1)</th><td class="num">26 Sep 2026, 8:42 AM</td></tr>
+  </tbody>
+</table>
+</div>
+<p><strong>Observation labels.</strong> For checking the pipeline, each desk is labelled from the photo as PERSON_PRESENT, BELONGINGS_ONLY, EMPTY or UNCERTAIN (occluded, blurry or ambiguous), following our annotation plan, and the system's output is compared against these manual checks.</p>
+
+<h3 id="baselines"><span class="n">4.2</span>Baselines</h3>
+<p>All methods use the same detections on the same photos, so differences come from how the evidence is used.</p>
+<ul>
+  <li><strong>B1, person only.</strong> A desk is taken if and only if a person is assigned to it. This is what a plain people counter gives: every desk holding belongings is shown as free.</li>
+  <li><strong>B2, any detection.</strong> A desk is taken if a person <em>or</em> belongings are on it, with no distinction between the two. Its answer to “is it free?” equals ours, but it cannot tell a held desk from an occupied one, so no belongings rule can be applied on top of it.</li>
+  <li><strong>Ours.</strong> Equation (3): people first, then belongings, then empty. Over time, equation (6) adds the 30-minute rule.</li>
+</ul>
+<p>The two-stage system of Yang et al. [5] follows the same people-then-belongings order as ours but with different models and a per-seat classifier; we did not reimplement it.</p>
+
+<h3 id="metrics"><span class="n">4.3</span>Evaluation</h3>
+<p>We check the system's per-desk output against the manual labels above, desk by desk, and look at which desks each method would show as free: the decision a student acts on. Processing time per photo is measured end to end (all three models plus the rules) as reported by the app for each analysed frame.</p>
+
+<h3 id="platform"><span class="n">4.4</span>Implementation platform</h3>
+<div class="table-wrap">
+<table>
+  <caption><b>Table 5.</b> Software.</caption>
+  <tbody>
+    <tr><th>Language</th><td>Python 3.11</td></tr>
+    <tr><th>Detection</th><td>Ultralytics YOLO on PyTorch; OpenCV for images and video</td></tr>
+    <tr><th>Graph model</th><td>NumPy (equations 7–11), no extra framework</td></tr>
+    <tr><th>Web app</th><td>Flask served by gunicorn (one worker, eight threads); HTML, CSS and JavaScript without a build step</td></tr>
+    <tr><th>Storage</th><td>CSV files and JPEG images per run; Parquet from the batch script</td></tr>
+    <tr><th>Deployment</th><td>Docker image with CPU-only PyTorch; Render web service with a persistent disk</td></tr>
+  </tbody>
+</table>
+</div>
+<div class="table-wrap">
+<table>
+  <caption><b>Table 6.</b> Settings used for all results (from <code>config.py</code>).</caption>
+  <thead><tr><th>Setting</th><th class="num">Value</th><th>Used in</th></tr></thead>
+  <tbody>
+    <tr><td>Desk / person confidence threshold</td><td class="num">0.25 / 0.25</td><td>3.2, 3.3</td></tr>
+    <tr><td>Belongings confidence (faint from)</td><td class="num">0.50 (0.25)</td><td>eq. (3), (4)</td></tr>
+    <tr><td>Desk padding \(\rho\), overlap threshold \(\theta\)</td><td class="num">0.15, 0.30</td><td>eq. (1), (2)</td></tr>
+    <tr><td>Seat matching IoU</td><td class="num">0.30</td><td>eq. (5)</td></tr>
+    <tr><td>Grace period \(\tau\)</td><td class="num">30 min</td><td>eq. (6)</td></tr>
+    <tr><td>Neighbours \(k\), radius \(r\), bandwidth \(\sigma\)</td><td class="num">4, 2.6, 1.6</td><td>eq. (7)</td></tr>
+    <tr><td>History weight \(\lambda\), strength \(\beta\), rounds</td><td class="num">0.6, 1.4, 2</td><td>eq. (8), (9)</td></tr>
+    <tr><td>Uncertain if confidence below</td><td class="num">0.5</td><td>3.7</td></tr>
+    <tr><td>Hidden desk kept for</td><td class="num">5 frames</td><td>3.5</td></tr>
+    <tr><td>Input size</td><td class="num">640</td><td>all models</td></tr>
+  </tbody>
+</table>
+</div>
+</section>
+
+<!-- =================================================================== -->
+<section>
+<h2 id="results"><span class="n">5</span>Results<a class="anchor" href="#results" aria-label="Link to this section">#</a></h2>
+
+<h3 id="quantitative"><span class="n">5.1</span>Quantitative results</h3>
+<p>Table 7 gives what the first test run measured on the frame of Figure 1, as reported by the app.</p>
+<div class="table-wrap">
+<table>
+  <caption><b>Table 7.</b> First test run on the reading-hall photo of Figure 1 (26 September 2026, 8:42 AM).</caption>
+  <thead><tr><th>Measure</th><th class="num">Value</th><th>Comment</th></tr></thead>
+  <tbody>
+    <tr><td>Image size</td><td class="num">1600 × 1200</td><td>phone photo</td></tr>
+    <tr><td>Processing time</td><td class="num">420 ms</td><td>all three models plus the rules, about 0.4 s per photo</td></tr>
+    <tr><td>Desks boxed by the desk detector</td><td class="num">3</td><td>D72, D15, D84</td></tr>
+    <tr><td>People detected</td><td class="num">3</td><td>dashed blue boxes in Figure 8</td></tr>
+    <tr><td>People matched to a desk</td><td class="num">1</td><td>D84, correctly shown <span class="state-taken">Occupied</span></td></tr>
+    <tr><td>People at desks that were not boxed</td><td class="num">2</td><td>further back in the row (failure case F5)</td></tr>
+    <tr><td>Desks holding books, no person</td><td class="num">2</td><td>D72 and D15</td></tr>
+    <tr><td>… shown correctly as held</td><td class="num">0 of 2</td><td>both shown <span class="state-free">Available</span> because of failure case F1, since fixed</td></tr>
+  </tbody>
+</table>
+</div>
+<p>The two book-covered desks are exactly the case the project is about. A person-only system (baseline B1) shows both as free by construction, and in this first run our pipeline did the same, because the belongings it found were never recognised as belongings (F1). Once class IDs are mapped to names, equation (3) assigns both desks to <span class="state-held">Held</span>; this run does not include a re-analysis after the fix.</p>
+
+<h3 id="qualitative"><span class="n">5.2</span>Qualitative results</h3>
+<figure class="wide">
+  <img src="assets/img/first_run_ui.jpg" width="1600" height="863" alt="The first version of the live monitor on the reading-hall photo: desks D72 and D15 outlined in green with books on them, desk D84 in red with a student, and a seat list on the right">
+  <figcaption><b>Figure 8.</b> Our first run on real data (26 September 2026). People are matched to the right desk (D84 Occupied, person boxes dashed in blue) and objects are found on the book-covered desks D72 and D15 (yellow boxes), but those desks are wrongly shown as Available. This is failure case F1 in section 5.4, fixed afterwards.</figcaption>
+</figure>
+
+<div class="fig-row">
+  <figure><img src="assets/img/ui_live.jpg" width="1400" height="1458" alt="Live monitor page: camera view with coloured desks, seat list with timers, demo controls"><figcaption><b>Figure 9.</b> Live monitor: coloured desks, seat list with countdowns and demo controls. <em>Test data.</em></figcaption></figure>
+  <figure><img src="assets/img/ui_run.jpg" width="1400" height="1653" alt="Run detail page: annotated frame and per-desk crops with detections"><figcaption><b>Figure 10.</b> A saved run: the annotated frame and each desk's crop with its detections. <em>Test data.</em></figcaption></figure>
+</div>
+
+<h3 id="discussion"><span class="n">5.3</span>Discussion</h3>
+<ul>
+  <li><strong>Belongings are what separates the methods.</strong> A person-only system (B1) shows every desk that holds belongings as free; in Figure 1 that is two of the three boxed desks, both of which a student would walk to for nothing. Detecting belongings (ours and B2) avoids this, and only ours keeps held and occupied apart, which the 30-minute rule needs.</li>
+  <li><strong>Observation and meaning are separate.</strong> Because the models only report what they see and the rule is applied afterwards, the grace period can be changed, or set per zone, without retraining anything.</li>
+  <li><strong>Confidence-gated context is conservative on purpose.</strong> The graph refines a desk only in proportion to how unsure the detector is, so it cannot turn a clearly empty desk into an occupied one. Its main value in practice is keeping briefly hidden desks on the map and pointing a reviewer at weak detections.</li>
+  <li><strong>Speed fits snapshots, not video rate.</strong> At about 0.4 s per 1600 × 1200 photo, one frame every few seconds is comfortable, which is more than enough for desks that change state over minutes.</li>
+</ul>
+
+<h3 id="failures"><span class="n">5.4</span>Failure cases</h3>
+<p>F1 and F2 are failures we hit on real data and fixed; F5 is visible in Figure 1. F3, F4, F6 and F7 are known limitations of the design that we have not yet measured.</p>
+
+<h4>F1. Book-covered desks shown as Available (observed, fixed)</h4>
+<div class="fig-row">
+  <figure><img src="assets/img/fail_classid.jpg" width="234" height="188" alt="Desk D15 labelled Available while its books are boxed with labels 1, 2 and 3"><figcaption><b>Figure 11.</b> Desk D15 in our first run: books detected, but labelled “1”, “2”, “3”.</figcaption></figure>
+  <figure><img src="assets/img/fail_timer_error.jpg" width="1400" height="505" alt="The demo controls refusing to start a timer: D15 is not partially occupied"><figcaption><b>Figure 12.</b> The consequence: the 30-minute timer could not start on D15 because it was not recognised as held.</figcaption></figure>
+</div>
+<p>The belongings detector stored its class names as the strings “1”, “2”, “3”…, while our rule looked for “book” and “bag”. Detections were found but never matched, so every desk with belongings came out empty. The fix maps class indices to names (0 bag, 1 book, 2 bottle, 3 chair, 4 charger, 5 phone, 6 human, 7 laptop) in the configuration rather than trusting the names stored in the weights, and the batch script does the same.</p>
+
+<h4>F2. Desk identities piling up across different views (observed, fixed)</h4>
+<p>Analysing photos from different vantage points one after another created new seat IDs for every view (84 seats in one session), because desks from one view never overlap desks from another. The live view now shows only desks seen in the latest frame, and the seat list is reset when switching views.</p>
+
+<h4>F3. Occlusion</h4>
+<p>A person walking past, or a student leaning over a neighbour's desk, can hide a desk or put a person box over the wrong one. The hidden-desk handling of section 3.5 keeps the desk on the map for a few frames, and equation (2) assigns each person to one desk only, but a person standing between two desks can still be assigned to the wrong one.</p>
+
+<h4>F4. Things that are neither people nor belongings</h4>
+<p>A jacket over a chair or a tiffin box on the desk is not one of the eight classes, so such a desk is shown as empty even though most people would treat it as claimed.</p>
+
+<h4>F5. Desks and objects far from the camera (observed)</h4>
+<p>In Figure 1 the two people further back are detected, but their desks are not boxed, so they cannot be matched to a desk and those desks are absent from the map. Far desks, and small objects such as phones and chargers on them, cover only a few pixels in a 640-pixel input and are easily missed.</p>
+
+<h4>F6. Steep camera angles</h4>
+<p>With strong perspective, desks from neighbouring rows can be grouped into the same map row by equation (12), so the map's order may not match the room exactly. The seat states themselves are not affected.</p>
+
+<h4>F7. Untrained spatial weights</h4>
+<p>The graph's weights are hand-set. In a hall where busy and quiet desks are mixed rather than clustered, its estimates for hidden desks will be less reliable.</p>
+</section>
+
+<!-- =================================================================== -->
+<section>
+<h2 id="conclusion"><span class="n">6</span>Conclusion<a class="anchor" href="#conclusion" aria-label="Link to this section">#</a></h2>
+<h3>Summary</h3>
+<p>Sthāna tells taken desks from held ones. Three detectors (desks, people, belongings) produce a per-desk observation with a confidence; a tracker keeps desk identities; a 30-minute rule turns unattended belongings into a seat that may be reclaimed; and a confidence-gated graph over neighbouring desks keeps briefly hidden desks on the map and flags weak detections. Every analysis is recorded as images and rows in three CSV files, and a web app shows the hall live, as a map with heatmaps and a time-lapse, and as a browsable history. The approach keeps what the camera observes separate from what it means, so the policy can change without retraining.</p>
+<h3>Future work</h3>
+<ul>
+  <li><strong>Evaluate the rule over time.</strong> Record desk timelines over several hours and label when owners leave and return, to measure how often the 30-minute rule frees a desk correctly.</li>
+  <li><strong>Train the seat graph.</strong> Fit \(W\), \(\beta\), \(\sigma\) and \(\lambda\) with a cross-entropy loss on those labelled timelines, and compare with a per-desk model.</li>
+  <li><strong>Cover more of the library.</strong> Combine several cameras into one map with floors and zones.</li>
+  <li><strong>More classes and harder cases.</strong> Add jackets and other claim objects, and collect hard examples (back rows, low light, people seen from behind).</li>
+  <li><strong>Privacy by design.</strong> Blur faces at capture time and keep only desk crops and counts.</li>
+  <li><strong>A student-facing view.</strong> A read-only map on phones, showing free desks per zone.</li>
+</ul>
+</section>
+
+<!-- =================================================================== -->
+<section>
+<h2 id="references"><span class="n">7</span>References<a class="anchor" href="#references" aria-label="Link to this section">#</a></h2>
+<ol class="refs">
+  <li>J. Redmon, S. Divvala, R. Girshick and A. Farhadi, “You Only Look Once: Unified, real-time object detection,” in <em>Proc. IEEE Conf. Computer Vision and Pattern Recognition (CVPR)</em>, 2016, pp. 779–788.</li>
+  <li>G. Jocher, A. Chaurasia and J. Qiu, “Ultralytics YOLOv8,” software, 2023. <a href="https://github.com/ultralytics/ultralytics">github.com/ultralytics/ultralytics</a></li>
+  <li>T.-Y. Lin, M. Maire, S. Belongie, J. Hays, P. Perona, D. Ramanan, P. Dollár and C. L. Zitnick, “Microsoft COCO: Common objects in context,” in <em>Proc. European Conf. Computer Vision (ECCV)</em>, 2014, pp. 740–755.</li>
+  <li>S. Ren, K. He, R. Girshick and J. Sun, “Faster R-CNN: Towards real-time object detection with region proposal networks,” in <em>Advances in Neural Information Processing Systems (NeurIPS)</em>, 2015.</li>
+  <li>G. Yang, X. Chang, Z. Wang and M. Yang, “A serial dual-channel library occupancy detection system based on Faster RCNN,” arXiv:2306.16080, 2023. <a href="https://arxiv.org/abs/2306.16080">arxiv.org/abs/2306.16080</a></li>
+  <li>G. Amato, F. Carrara, F. Falchi, C. Gennaro, C. Meghini and C. Vairo, “Deep learning for decentralized parking lot occupancy detection,” <em>Expert Systems with Applications</em>, vol. 72, pp. 327–334, 2017.</li>
+  <li>P. R. L. de Almeida, L. S. Oliveira, A. S. Britto Jr., E. J. Silva Jr. and A. L. Koerich, “PKLot – A robust dataset for parking lot classification,” <em>Expert Systems with Applications</em>, vol. 42, no. 11, pp. 4937–4949, 2015.</li>
+  <li>A. Martynova, M. Kuznetsov, V. Porvatov, V. Tishin, A. Kuznetsov, N. Semenova and K. Kuznetsova, “Revising deep learning methods in parking lot occupancy detection,” arXiv:2306.04288, 2023. <a href="https://arxiv.org/abs/2306.04288">arxiv.org/abs/2306.04288</a></li>
+  <li>A. Bewley, Z. Ge, L. Ott, F. Ramos and B. Upcroft, “Simple online and realtime tracking,” in <em>Proc. IEEE Int. Conf. Image Processing (ICIP)</em>, 2016, pp. 3464–3468.</li>
+  <li>T. N. Kipf and M. Welling, “Semi-supervised classification with graph convolutional networks,” in <em>Proc. Int. Conf. Learning Representations (ICLR)</em>, 2017.</li>
+  <li>J. Gilmer, S. S. Schoenholz, P. F. Riley, O. Vinyals and G. E. Dahl, “Neural message passing for quantum chemistry,” in <em>Proc. Int. Conf. Machine Learning (ICML)</em>, 2017, pp. 1263–1272.</li>
+  <li>X. Zhu and Z. Ghahramani, “Learning from labeled and unlabeled data with label propagation,” Technical Report CMU-CALD-02-107, Carnegie Mellon University, 2002.</li>
+  <li>T. Labeodan, W. Zeiler, G. Boxem and Y. Zhao, “Occupancy measurement in commercial office buildings for demand-driven control applications: A survey and detection system evaluation,” <em>Energy and Buildings</em>, vol. 93, pp. 303–314, 2015.</li>
+  <li>RexxarCHL, “library-seat-detection: seat occupancy detection using existing surveillance cameras,” GitHub repository. <a href="https://github.com/RexxarCHL/library-seat-detection">github.com/RexxarCHL/library-seat-detection</a></li>
+</ol>
+</section>
+
+<!-- =================================================================== -->
+<section>
+<h2 id="slides"><span class="n">8</span>Presentation<a class="anchor" href="#slides" aria-label="Link to this section">#</a></h2>
+<p>Our four-slide deck (title, problem, method, results and demo) is on Google Slides: <a data-link="ppt">Sthana.pptx</a>. The code is on <a data-link="github">GitHub</a>.</p>
+</section>
+
+<!-- =================================================================== -->
+<section>
+<h2 id="video"><span class="n">9</span>Video demonstration<a class="anchor" href="#video" aria-label="Link to this section">#</a></h2>
+<p>The demonstration video is in our Drive: <a data-link="video">watch the demo</a>. All project files are in the team folder: <a data-link="drive">LATENT48_Geeks on Google Drive</a>.</p>
+</section>
+
+<!-- =================================================================== -->
+<section>
+<h2 id="reproduce">Appendix: how to reproduce<a class="anchor" href="#reproduce" aria-label="Link to this section">#</a></h2>
+<p>Clone <a data-link="github">the repository</a>, then from the project folder, with the three model files in <code>models/</code> and photos in <code>data/</code>:</p>
+<pre><code># 1. install
+pip install -r requirements.txt
+
+# 2. the web app (http://localhost:5000)
+python app.py
+
+# 3. run all three models on every photo; writes batch_outputs/&lt;run&gt;/
+python batch_infer.py
+</code></pre>
+</section>
+
+<footer>
+  Sthāna (स्थान, “place, seat”). EE5340 course project, IIT Guwahati, 2026. Figures marked “test data” or “simulated” show the interface with synthetic inputs; all other images are from our own photos.
+</footer>
+
+</main>
+</div>
+</body>
+</html>
